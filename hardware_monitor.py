@@ -18,15 +18,14 @@ from pathlib import Path
 
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QMenu, QAction, QActionGroup, QSystemTrayIcon, QStyle
+    QMenu, QSystemTrayIcon, QStyle
 )
 from PySide6.QtCore import (
-    Qt, QThread, Signal, QPoint, QTimer, QPropertyAnimation,
-    QEasingCurve, QSettings
+    Qt, QThread, Signal, QPoint, QTimer, QRect
 )
 from PySide6.QtGui import (
     QPainter, QColor, QPen, QFont, QBrush, QLinearGradient,
-    QPainterPath, QCursor, QIcon, QPalette
+    QPainterPath, QIcon, QAction, QActionGroup
 )
 import psutil
 
@@ -154,6 +153,7 @@ class MonitorThread(QThread):
         self.config_manager = config_manager
         self.is_running = False
         self._stop_flag = False
+        self._is_first_run = True  # 标记是否首次运行
         
         # 网络流量统计相关
         self._prev_net_io = None
@@ -170,6 +170,15 @@ class MonitorThread(QThread):
         """线程主循环"""
         self.is_running = True
         self._stop_flag = False
+        self._is_first_run = True
+        
+        # 首次运行时进行一次 CPU 采样（阻塞模式）
+        if self._is_first_run:
+            try:
+                psutil.cpu_percent(interval=0.5)
+                self._is_first_run = False
+            except Exception:
+                pass
         
         while not self._stop_flag:
             try:
@@ -209,7 +218,7 @@ class MonitorThread(QThread):
     def _get_cpu_usage(self):
         """获取 CPU 使用率"""
         try:
-            return psutil.cpu_percent(interval=None)
+            return float(psutil.cpu_percent(interval=None))
         except Exception:
             return 0.0
     
@@ -217,7 +226,7 @@ class MonitorThread(QThread):
         """获取内存使用率"""
         try:
             mem = psutil.virtual_memory()
-            return mem.percent
+            return float(mem.percent)
         except Exception:
             return 0.0
     
@@ -472,10 +481,12 @@ class DataCard(QWidget):
         self.current_value = 0.0
         self.is_warning = False
         self.theme = ThemeColors.get_theme("dark")
+        self.unit = "%"  # 初始化默认单位
         
-        # 布局
+        # 设置属性和大小
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setMinimumHeight(50)
+        self.setMinimumHeight(55)
+        self.setMinimumWidth(120)
     
     def set_theme(self, theme_name):
         """设置主题"""
@@ -497,8 +508,11 @@ class DataCard(QWidget):
         """绘制卡片"""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.TextAntialiasing, True)
         
         rect = self.rect()
+        width = rect.width()
+        height = rect.height()
         
         # 决定颜色
         if self.is_warning:
@@ -507,47 +521,46 @@ class DataCard(QWidget):
             display_color = self.color
         
         # 绘制背景圆角矩形
-        bg_color = self.theme["bg_start"]
-        bg_color.setAlpha(30)
+        bg_color = QColor(self.theme["bg_start"])
+        bg_color.setAlpha(40)
         painter.setBrush(bg_color)
         painter.setPen(Qt.NoPen)
         radius = 8
         painter.drawRoundedRect(rect, radius, radius)
         
         # 绘制左侧颜色条
-        bar_rect = rect.adjusted(0, 4, 4, -4)
+        bar_rect = QRect(2, 6, 4, height - 12)
         painter.setBrush(display_color)
         painter.drawRoundedRect(bar_rect, 2, 2)
         
-        # 绘制文字
+        # 绘制标签文字
         painter.setPen(self.theme["text_primary"])
-        
-        # 标签
         label_font = QFont("Microsoft YaHei", 9)
         painter.setFont(label_font)
-        painter.drawText(
-            rect.adjusted(12, 4, -4, -20),
-            Qt.AlignLeft | Qt.AlignVCenter,
-            self.label_text
-        )
         
-        # 数值
-        value_font = QFont("Microsoft YaHei", 11, QFont.Bold)
+        # 标签位置：左侧颜色条右边，顶部
+        label_rect = QRect(14, 6, width - 18, 20)
+        painter.drawText(label_rect, Qt.AlignLeft | Qt.AlignVCenter, self.label_text)
+        
+        # 绘制数值文字
+        value_font = QFont("Microsoft YaHei", 12, QFont.Bold)
         painter.setFont(value_font)
         painter.setPen(display_color)
         
-        if self.unit == "%":
-            value_text = f"{self.current_value:.1f}%"
-        elif self.unit == "MB/s":
-            value_text = f"{self.current_value:.2f} MB/s"
+        # 格式化数值
+        if hasattr(self, 'unit'):
+            if self.unit == "%":
+                value_text = f"{self.current_value:.1f}%"
+            elif self.unit == "MB/s":
+                value_text = f"{self.current_value:.2f} MB/s"
+            else:
+                value_text = f"{self.current_value:.1f}"
         else:
-            value_text = f"{self.current_value:.1f}"
+            value_text = f"{self.current_value:.1f}%"
         
-        painter.drawText(
-            rect.adjusted(12, 20, -4, -4),
-            Qt.AlignLeft | Qt.AlignVCenter,
-            value_text
-        )
+        # 数值位置：标签下方
+        value_rect = QRect(14, 26, width - 18, height - 30)
+        painter.drawText(value_rect, Qt.AlignLeft | Qt.AlignVCenter, value_text)
 
 
 # ======================================
